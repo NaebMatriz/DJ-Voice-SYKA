@@ -30,7 +30,11 @@ jobs:
         run: cmake --build build
 
       - name: Tests
-        run: ctest --test-dir build --output-on-failure
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+          & build\tst_core.exe 2>&1 | Out-String
+          exit $LastExitCode
 
       - name: Package
         run: |
