@@ -33,8 +33,12 @@ jobs:
         shell: pwsh
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
-          & build\tst_core.exe 2>&1 | Out-String
-          exit $LastExitCode
+          $env:QT_QPA_PLATFORM = "offscreen"
+          Get-ChildItem build -Recurse -Filter *.exe | Select-Object -ExpandProperty FullName
+          cmd /c "build\tst_core.exe > test.log 2>&1"
+          "exit=$LASTEXITCODE"
+          Get-Content test.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Package
         run: |
