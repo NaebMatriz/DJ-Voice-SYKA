@@ -36,21 +36,24 @@ jobs:
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
           $exe = "build\tst_core.exe"
-          $functions = @( & $exe -functions | Where-Object { $_ -match '^\s+\w' } | ForEach-Object { $_.Trim() } )
-          "functions: $($functions -join ', ')"
-          $failed = @()
-          foreach ($fn in $functions) {
-            & $exe "-o" "$env:RUNNER_TEMP\$fn.txt,txt" $fn
-            $code = $LASTEXITCODE
-            "=== $fn exit=$code"
-            if (Test-Path "$env:RUNNER_TEMP\$fn.txt") { Get-Content "$env:RUNNER_TEMP\$fn.txt" }
-            if ($code -ne 0) { $failed += "$fn($code)" }
+          "--- subsystem ---"
+          dumpbin /headers $exe | Select-String -Pattern "subsystem"
+          cmd /c "$exe -functions > $env:TEMP\funcs.txt 2>&1"
+          "funcs_exit=$LASTEXITCODE"
+          if (Test-Path "$env:TEMP\funcs.txt") {
+            "funcs_bytes=$((Get-Item "$env:TEMP\funcs.txt").Length)"
+            Get-Content "$env:TEMP\funcs.txt"
           }
-          if ($failed.Count -gt 0) {
-            "FAILED: $($failed -join ', ')"
-            exit 1
+          cmd /c "$exe -o $env:TEMP\all.txt,txt > $env:TEMP\stdout.txt 2>&1"
+          $code = $LASTEXITCODE
+          "suite_exit=$code"
+          foreach ($f in @("$env:TEMP\all.txt", "$env:TEMP\stdout.txt")) {
+            if (Test-Path $f) {
+              "--- $f bytes=$((Get-Item $f).Length) ---"
+              Get-Content $f
+            }
           }
-          "all functions passed"
+          exit $code
 
       - name: Package
         run: |
