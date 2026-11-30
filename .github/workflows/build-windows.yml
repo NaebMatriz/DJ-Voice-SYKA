@@ -35,16 +35,22 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
-          ctest --test-dir build --output-on-failure --verbose
-          $code = $LASTEXITCODE
-          "ctest_exit=$code"
-          Test-Path build\tst_core.exe
-          Get-ChildItem build -Recurse -Filter *.exe | Select-Object FullName, Length
-          if (Test-Path build\Testing\Temporary\LastTest.log) {
-            "--- LastTest.log ---"
-            Get-Content build\Testing\Temporary\LastTest.log
+          $exe = "build\tst_core.exe"
+          $functions = @( & $exe -functions | Where-Object { $_ -match '^\s+\w' } | ForEach-Object { $_.Trim() } )
+          "functions: $($functions -join ', ')"
+          $failed = @()
+          foreach ($fn in $functions) {
+            & $exe "-o" "$env:RUNNER_TEMP\$fn.txt,txt" $fn
+            $code = $LASTEXITCODE
+            "=== $fn exit=$code"
+            if (Test-Path "$env:RUNNER_TEMP\$fn.txt") { Get-Content "$env:RUNNER_TEMP\$fn.txt" }
+            if ($code -ne 0) { $failed += "$fn($code)" }
           }
-          exit $code
+          if ($failed.Count -gt 0) {
+            "FAILED: $($failed -join ', ')"
+            exit 1
+          }
+          "all functions passed"
 
       - name: Package
         run: |
