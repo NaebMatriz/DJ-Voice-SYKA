@@ -31,14 +31,20 @@ jobs:
 
       - name: Tests
         shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
-          $env:QT_QPA_PLATFORM = "offscreen"
-          Get-ChildItem build -Recurse -Filter *.exe | Select-Object -ExpandProperty FullName
-          cmd /c "build\tst_core.exe > test.log 2>&1"
-          "exit=$LASTEXITCODE"
-          Get-Content test.log
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ctest --test-dir build --output-on-failure --verbose
+          $code = $LASTEXITCODE
+          "ctest_exit=$code"
+          Test-Path build\tst_core.exe
+          Get-ChildItem build -Recurse -Filter *.exe | Select-Object FullName, Length
+          if (Test-Path build\Testing\Temporary\LastTest.log) {
+            "--- LastTest.log ---"
+            Get-Content build\Testing\Temporary\LastTest.log
+          }
+          exit $code
 
       - name: Package
         run: |
