@@ -35,9 +35,8 @@ set(DJVOICE_CORE_SOURCES
 
 if(WIN32)
     list(APPEND DJVOICE_CORE_SOURCES src/capture/WasapiCapture.h src/capture/WasapiCapture.cpp)
-else()
-    list(APPEND DJVOICE_CORE_SOURCES src/capture/ToneCaptureSource.h src/capture/ToneCaptureSource.cpp)
 endif()
+list(APPEND DJVOICE_CORE_SOURCES src/capture/ToneCaptureSource.h src/capture/ToneCaptureSource.cpp)
 
 add_library(djvoice_core STATIC ${DJVOICE_CORE_SOURCES})
 target_include_directories(djvoice_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

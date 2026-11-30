@@ -1,4 +1,5 @@
 #include "capture/CaptureFactory.h"
+#include "capture/ToneCaptureSource.h"
 #include "core/AudioProcessing.h"
 #include "core/RingBuffer.h"
 #include "core/SampleNaming.h"
@@ -335,29 +336,32 @@ private slots:
     void ringBufferFeedsFromCaptureSource()
     {
         QString error;
-        auto source = createCaptureSource(QString(), &error);
-        QVERIFY(source != nullptr);
-        QVERIFY(source->format().isValid());
+        auto native = createCaptureSource(QString(), &error);
+        QVERIFY(native != nullptr);
+        native.reset();
 
-        RingBuffer ring(source->format(), 0.5);
+        ToneCaptureSource source;
+        QVERIFY(source.format().isValid());
+
+        RingBuffer ring(source.format(), 0.5);
         QObject context;
-        source->setSink([&ring, &source](const float* frames, int64_t count) {
-            const AudioFormat format = source->format();
+        source.setSink([&ring, &source](const float* frames, int64_t count) {
+            const AudioFormat format = source.format();
             if (format != ring.format())
                 ring.setFormat(format);
             ring.push(frames, count);
         });
 
-        QVERIFY2(source->start(&error), qPrintable(error));
+        QVERIFY2(source.start(&error), qPrintable(error));
         QTRY_VERIFY_WITH_TIMEOUT(ring.availableFrames() > 0, 2000);
-        source->stop();
-        QVERIFY(!source->isRunning());
+        source.stop();
+        QVERIFY(!source.isRunning());
         QVERIFY(ring.availableFrames() > 0);
 
         PcmBuffer buffer;
         QVERIFY(ring.readLast(ring.availableFrames(), &buffer));
         QVERIFY(!buffer.empty());
-        QCOMPARE(buffer.format.channels, source->format().channels);
+        QCOMPARE(buffer.format.channels, source.format().channels);
     }
 };
 

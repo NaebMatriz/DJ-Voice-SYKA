@@ -35,23 +35,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           $env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
-          $exe = "build\tst_core.exe"
-          "--- subsystem ---"
-          dumpbin /headers $exe | Select-String -Pattern "subsystem"
-          cmd /c "$exe -functions > $env:TEMP\funcs.txt 2>&1"
-          "funcs_exit=$LASTEXITCODE"
-          if (Test-Path "$env:TEMP\funcs.txt") {
-            "funcs_bytes=$((Get-Item "$env:TEMP\funcs.txt").Length)"
-            Get-Content "$env:TEMP\funcs.txt"
-          }
-          cmd /c "$exe -o $env:TEMP\all.txt,txt > $env:TEMP\stdout.txt 2>&1"
+          ctest --test-dir build --output-on-failure
           $code = $LASTEXITCODE
-          "suite_exit=$code"
-          foreach ($f in @("$env:TEMP\all.txt", "$env:TEMP\stdout.txt")) {
-            if (Test-Path $f) {
-              "--- $f bytes=$((Get-Item $f).Length) ---"
-              Get-Content $f
-            }
+          if ($code -ne 0 -and (Test-Path build\Testing\Temporary\LastTest.log)) {
+            "--- LastTest.log ---"
+            Get-Content build\Testing\Temporary\LastTest.log
           }
           exit $code
 
