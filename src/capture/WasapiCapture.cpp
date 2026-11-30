@@ -6,6 +6,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <initguid.h>
 #include <audioclient.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
