@@ -2,13 +2,15 @@
 
 #include "capture/CaptureFactory.h"
 
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 
-#include <initguid.h>
 #include <audioclient.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
 #include <propvarutil.h>
@@ -24,6 +26,11 @@ using Microsoft::WRL::ComPtr;
 namespace djv {
 
 namespace {
+
+// {a45c254e-df1c-4efd-8020-67d146a850e0}, 14
+const PROPERTYKEY kDeviceFriendlyName = {
+    {0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}},
+    14};
 
 QString fromWide(const wchar_t* text)
 {
@@ -54,7 +61,7 @@ QString friendlyName(IMMDevice* device)
     PROPVARIANT value;
     PropVariantInit(&value);
     QString name;
-    if (SUCCEEDED(store->GetValue(PKEY_Device_FriendlyName, &value)) && value.vt == VT_LPWSTR)
+    if (SUCCEEDED(store->GetValue(kDeviceFriendlyName, &value)) && value.vt == VT_LPWSTR)
         name = fromWide(value.pwszVal);
     PropVariantClear(&value);
     return name.isEmpty() ? QStringLiteral("Unnamed output device") : name;
