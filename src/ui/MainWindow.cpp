@@ -1,12 +1,14 @@
 #include "ui/MainWindow.h"
 
 #include "app/AppController.h"
+#include "i18n/Translator.h"
 #include "ui/CapturePage.h"
 #include "ui/DashboardPage.h"
 #include "ui/EditorPage.h"
 #include "ui/LibraryPage.h"
 #include "ui/SettingsPage.h"
 #include "ui/SoundboardPage.h"
+#include "ui/UiLanguage.h"
 
 #include <QButtonGroup>
 #include <QCoreApplication>
@@ -49,7 +51,7 @@ MainWindow::MainWindow(AppController* controller, QWidget* parent)
     auto* logoRow = new QHBoxLayout;
     auto* logo = new QLabel(QStringLiteral("DJ"), sidebar);
     logo->setObjectName(QStringLiteral("Logo"));
-    auto* logoAccent = new QLabel(QStringLiteral("VOICE"), sidebar);
+    auto* logoAccent = new QLabel(QStringLiteral("Voice"), sidebar);
     logoAccent->setObjectName(QStringLiteral("LogoAccent"));
     logoRow->addWidget(logo);
     logoRow->addWidget(logoAccent);
@@ -95,7 +97,7 @@ MainWindow::MainWindow(AppController* controller, QWidget* parent)
     rootLayout->addWidget(stack_, 1);
     setCentralWidget(root);
 
-    statusBar()->showMessage(QStringLiteral("Ready — %1").arg(controller_->backendName()));
+    statusBar()->showMessage(T(QStringLiteral("Ready — %1")).arg(controller_->backendName()));
     hotkeyHint_ = new QLabel(this);
     hotkeyHint_->setObjectName(QStringLiteral("Muted"));
     statusBar()->addPermanentWidget(hotkeyHint_);
@@ -108,19 +110,15 @@ MainWindow::MainWindow(AppController* controller, QWidget* parent)
     connect(capturePage_, &CapturePage::hotkeyChanged, this, [this](const QString&) {
         updateCaptureShortcut();
     });
+    connect(settingsPage_, &SettingsPage::languageChanged, this, &MainWindow::applyLanguage);
 
     connect(controller_, &AppController::statusMessage, this, &MainWindow::reportStatus);
     connect(controller_, &AppController::errorOccurred, this, [this](const QString& message) {
-        reportStatus(QStringLiteral("Error: ") + message);
+        reportStatus(T(QStringLiteral("Error: ")) + T(message));
         statusBar()->setStyleSheet(QStringLiteral("color: #FF5C7A;"));
     });
-    connect(controller_, &AppController::captureStateChanged, this, [this](bool capturing) {
-        hotkeyHint_->setText(QStringLiteral("%1  ·  %2")
-                                 .arg(capturing ? QStringLiteral("capture on")
-                                                : QStringLiteral("capture off"),
-                                      controller_->captureHotkey()));
-        hotkeyHint_->setStyleSheet(capturing ? QStringLiteral("color: #3ED598;")
-                                             : QStringLiteral("color: #93A0B4;"));
+    connect(controller_, &AppController::captureStateChanged, this, [this](bool) {
+        updateCaptureShortcut();
     });
     connect(controller_, &AppController::sampleSaved, this, [this](const SampleRecord& record) {
         statusBar()->setStyleSheet(QString());
@@ -130,16 +128,17 @@ MainWindow::MainWindow(AppController* controller, QWidget* parent)
     connect(controller_, &AppController::hotkeyStateChanged, this,
             [this](bool active, const QString& message) {
                 if (!active)
-                    reportStatus(message);
+                    reportStatus(T(message));
             });
 
     showPage(0);
     navButtons_.first()->setChecked(true);
+    translateWidgets(this);
 }
 
 void MainWindow::addNavButton(const QString& text, int pageIndex)
 {
-    auto* button = new QPushButton(text, this);
+    auto* button = new QPushButton(T(text), this);
     button->setObjectName(QStringLiteral("NavButton"));
     button->setCheckable(true);
     button->setCursor(Qt::PointingHandCursor);
@@ -161,6 +160,7 @@ void MainWindow::showPage(int pageIndex)
         capturePage_->refresh();
     if (pageIndex == 0)
         dashboard_->refresh();
+    translateWidgets(this);
 }
 
 void MainWindow::openEditor(qint64 sampleId)
@@ -180,16 +180,25 @@ void MainWindow::updateCaptureShortcut()
     captureShortcut_->setContext(Qt::ApplicationShortcut);
     connect(captureShortcut_, &QShortcut::activated, controller_, &AppController::captureNow);
     if (hotkeyHint_ != nullptr) {
-        hotkeyHint_->setText(QStringLiteral("%1  ·  %2")
-                                 .arg(controller_->isCapturing() ? QStringLiteral("capture on")
-                                                                 : QStringLiteral("capture off"),
+        hotkeyHint_->setText(T(QStringLiteral("%1  ·  %2"))
+                                 .arg(controller_->isCapturing() ? T(QStringLiteral("capture on"))
+                                                                 : T(QStringLiteral("capture off")),
                                       controller_->captureHotkey()));
     }
 }
 
+void MainWindow::applyLanguage()
+{
+    statusBar()->showMessage(T(QStringLiteral("Ready — %1")).arg(controller_->backendName()));
+    translateWidgets(this);
+    settingsPage_->refresh();
+    capturePage_->refresh();
+    updateCaptureShortcut();
+}
+
 void MainWindow::reportStatus(const QString& message)
 {
-    statusBar()->showMessage(message, 7000);
+    statusBar()->showMessage(T(message), 7000);
     statusBar()->setStyleSheet(QString());
 }
 

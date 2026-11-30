@@ -1,6 +1,8 @@
 #include "ui/SoundboardPage.h"
 
 #include "app/AppController.h"
+#include "i18n/Translator.h"
+#include "ui/UiLanguage.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -117,11 +119,11 @@ void SoundboardPage::refresh()
     for (int i = 0; i < 9; ++i) {
         const QString key = padKey(i);
         const qint64 id = bindings.value(key, -1);
-        QString label = key + QStringLiteral("   ·   empty pad");
+        QString label = key + QStringLiteral("   ·   ") + T(QStringLiteral("empty pad"));
         if (id > 0) {
             const SampleRecord record = controller_->library()->sample(id);
             label = key + QStringLiteral("   ·   ")
-                + (record.id > 0 ? record.name : QStringLiteral("missing sample"));
+                + (record.id > 0 ? record.name : T(QStringLiteral("missing sample")));
         }
         auto* pad = pads_[static_cast<size_t>(i)];
         pad->setText(label);
@@ -132,6 +134,7 @@ void SoundboardPage::refresh()
                                : QStringLiteral("QPushButton { text-align: left; padding: 12px;"
                                                 " font-size: 14px; color: #7C8A9E; }"));
     }
+    translateWidgets(this);
 }
 
 void SoundboardPage::assignSample(int pad)

@@ -15,6 +15,8 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Sql Multimedia Test)
 qt_standard_project_setup()
 
 set(DJVOICE_CORE_SOURCES
+    src/i18n/Translator.h
+    src/i18n/Translator.cpp
     src/core/AudioTypes.h
     src/core/RingBuffer.h
     src/core/RingBuffer.cpp
@@ -34,6 +36,7 @@ set(DJVOICE_CORE_SOURCES
 )
 
 if(WIN32)
+    enable_language(RC)
     list(APPEND DJVOICE_CORE_SOURCES src/capture/WasapiCapture.h src/capture/WasapiCapture.cpp)
 endif()
 list(APPEND DJVOICE_CORE_SOURCES src/capture/ToneCaptureSource.h src/capture/ToneCaptureSource.cpp)
@@ -43,7 +46,7 @@ target_include_directories(djvoice_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(djvoice_core PUBLIC Qt6::Core Qt6::Gui Qt6::Sql)
 
 if(WIN32)
-    target_link_libraries(djvoice_core PRIVATE ole32 uuid avrt)
+    target_link_libraries(djvoice_core PRIVATE ole32 uuid avrt Mmdevapi)
     target_compile_definitions(djvoice_core PRIVATE UNICODE _UNICODE NOMINMAX)
 endif()
 
@@ -55,6 +58,8 @@ qt_add_executable(djvoice
     src/soundboard/Soundboard.cpp
     src/ui/Theme.h
     src/ui/Theme.cpp
+    src/ui/UiLanguage.h
+    src/ui/UiLanguage.cpp
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
     src/ui/DashboardPage.h
@@ -78,8 +83,15 @@ qt_add_executable(djvoice
 target_link_libraries(djvoice PRIVATE djvoice_core Qt6::Widgets Qt6::Gui Qt6::Multimedia)
 set_target_properties(djvoice PROPERTIES WIN32_EXECUTABLE TRUE)
 
+qt_add_resources(djvoice "djvoice_assets"
+    PREFIX "/"
+    FILES res/djvoice.png res/djvoice.svg
+)
+
 if(WIN32)
     target_link_libraries(djvoice PRIVATE ole32)
+    # Executable icon shown in Explorer, the taskbar and the Alt+Tab switcher.
+    target_sources(djvoice PRIVATE res/djvoice.rc)
 endif()
 
 enable_testing()

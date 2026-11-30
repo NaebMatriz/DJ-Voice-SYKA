@@ -1,5 +1,7 @@
 #include "soundboard/HotkeyManager.h"
 
+#include "i18n/Translator.h"
+
 #include <QKeySequence>
 
 #include <atomic>
@@ -230,9 +232,9 @@ bool HotkeyManager::isSupported() const
 QString HotkeyManager::backendName() const
 {
 #ifdef Q_OS_WIN
-    return QStringLiteral("Windows global hotkeys");
+    return T(QStringLiteral("Windows global hotkeys"));
 #else
-    return QStringLiteral("Global hotkeys are Windows-only; in-window shortcuts are used here");
+    return T(QStringLiteral("Global hotkeys are Windows-only; in-window shortcuts are used here"));
 #endif
 }
 

@@ -30,9 +30,11 @@ signals:
 private:
     void refreshDevices();
     void updateState(bool capturing);
+    void applySource(const QString& id);
 
     AppController* controller_;
     QComboBox* deviceCombo_ = nullptr;
+    QComboBox* windowCombo_ = nullptr;
     QDoubleSpinBox* bufferSpin_ = nullptr;
     QComboBox* encodingCombo_ = nullptr;
     QKeySequenceEdit* hotkeyEdit_ = nullptr;

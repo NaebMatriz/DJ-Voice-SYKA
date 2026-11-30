@@ -42,4 +42,36 @@ private:
     std::atomic<bool> stopRequested_{false};
 };
 
+/// WASAPI process loopback: captures the audio of one application together
+/// with its child processes, ignoring everything else on the machine.
+/// Requires Windows 10 2004 or newer.
+class WasapiProcessLoopback final : public CaptureSource
+{
+public:
+    WasapiProcessLoopback(qint64 processId, QString displayName);
+    ~WasapiProcessLoopback() override;
+
+    QString id() const override;
+    QString displayName() const override;
+    AudioFormat format() const override;
+    bool isRunning() const override;
+
+    bool start(QString* error) override;
+    void stop() override;
+
+private:
+    void threadMain();
+    void publishError(const QString& message);
+
+    qint64 processId_ = 0;
+    QString displayName_;
+    QString sourceId_;
+
+    struct Shared;
+    std::shared_ptr<Shared> shared_;
+    std::thread thread_;
+    std::atomic<bool> running_{false};
+    std::atomic<bool> stopRequested_{false};
+};
+
 } // namespace djv

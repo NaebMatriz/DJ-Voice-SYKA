@@ -1,6 +1,7 @@
 #include "app/AppController.h"
 
 #include "core/SampleNaming.h"
+#include "i18n/Translator.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -129,6 +130,11 @@ QVector<CaptureDeviceInfo> AppController::devices(QString* error) const
     return listCaptureDevices(error);
 }
 
+QVector<CaptureDeviceInfo> AppController::windows(QString* error) const
+{
+    return listCaptureWindows(error);
+}
+
 QString AppController::deviceId() const
 {
     return deviceId_;
@@ -216,7 +222,7 @@ void AppController::setBufferSeconds(double seconds)
     const double clamped = std::clamp(seconds, kMinBufferSeconds, kMaxBufferSeconds);
     ring_.setCapacitySeconds(clamped);
     QSettings().setValue(QStringLiteral("capture/bufferSeconds"), clamped);
-    emit statusMessage(QStringLiteral("Buffer length set to %1 s").arg(clamped, 0, 'f', 0));
+    emit statusMessage(T(QStringLiteral("Buffer length set to %1 s")).arg(clamped, 0, 'f', 0));
 }
 
 QString AppController::captureHotkey() const
@@ -305,7 +311,7 @@ void AppController::captureNow()
 
     exportDisplayName_ = baseName;
     saving_ = true;
-    emit statusMessage(QStringLiteral("Saving %1 s…").arg(buffer.durationMs() / 1000.0, 0, 'f', 1));
+    emit statusMessage(T(QStringLiteral("Saving %1 s…")).arg(buffer.durationMs() / 1000.0, 0, 'f', 1));
 
     const WavEncoding encoding = encoding_;
     exportWatcher_.setFuture(QtConcurrent::run([buffer = std::move(buffer), path, encoding]() {
@@ -322,7 +328,7 @@ void AppController::onExportFinished()
     saving_ = false;
 
     if (!result.ok) {
-        emit errorOccurred(QStringLiteral("Saving failed: %1").arg(result.message));
+        emit errorOccurred(T(QStringLiteral("Saving failed: %1")).arg(result.message));
         return;
     }
 

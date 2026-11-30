@@ -1,6 +1,7 @@
 #include "capture/ToneCaptureSource.h"
 
 #include "capture/CaptureFactory.h"
+#include "i18n/Translator.h"
 
 #include <QStringList>
 
@@ -88,6 +89,11 @@ void ToneCaptureSource::threadMain()
     running_.store(false);
 }
 
+// The platform-level factory lives in WasapiCapture.cpp on Windows. Defining it
+// here as well made the linker keep whichever definition it met first, so the
+// shipped Windows build could end up on the synthetic tone instead of WASAPI.
+#ifndef _WIN32
+
 QVector<CaptureDeviceInfo> listCaptureDevices(QString* error)
 {
     Q_UNUSED(error);
@@ -96,6 +102,12 @@ QVector<CaptureDeviceInfo> listCaptureDevices(QString* error)
                                      QStringLiteral("Development tone"),
                                      QStringLiteral("Synthetic 440 Hz signal for testing")});
     return devices;
+}
+
+QVector<CaptureDeviceInfo> listCaptureWindows(QString* error)
+{
+    Q_UNUSED(error);
+    return {};
 }
 
 std::unique_ptr<CaptureSource> createCaptureSource(const QString& deviceId, QString* error)
@@ -112,7 +124,9 @@ bool captureBackendIsNative()
 
 QString captureBackendName()
 {
-    return QStringLiteral("Development tone generator (build without WASAPI)");
+    return T(QStringLiteral("Development tone generator (build without WASAPI)"));
 }
+
+#endif // !_WIN32
 
 } // namespace djv

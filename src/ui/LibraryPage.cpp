@@ -1,6 +1,8 @@
 #include "ui/LibraryPage.h"
 
 #include "app/AppController.h"
+#include "i18n/Translator.h"
+#include "ui/UiLanguage.h"
 
 #include <QComboBox>
 #include <QFileDialog>
@@ -193,10 +195,11 @@ void LibraryPage::refresh()
 
     if (samples.isEmpty())
         list_->addItem(search_->text().isEmpty()
-                           ? QStringLiteral("The library is empty. Capture something with the hotkey.")
-                           : QStringLiteral("No samples match that search."));
+                           ? T(QStringLiteral("The library is empty. Capture something with the hotkey."))
+                           : T(QStringLiteral("No samples match that search.")));
 
     updateButtons();
+    translateWidgets(this);
 }
 
 void LibraryPage::updateButtons()
@@ -209,8 +212,8 @@ void LibraryPage::updateButtons()
     renameButton_->setEnabled(hasSelection);
     deleteButton_->setEnabled(hasSelection);
     favoriteButton_->setEnabled(hasSelection);
-    favoriteButton_->setText(hasSelection && record.favorite ? QStringLiteral("Unfavourite")
-                                                             : QStringLiteral("Favourite"));
+    favoriteButton_->setText(hasSelection && record.favorite ? T(QStringLiteral("Unfavourite"))
+                                                            : T(QStringLiteral("Favourite")));
     stopButton_->setEnabled(controller_->soundboard()->activeVoices() > 0);
 }
 

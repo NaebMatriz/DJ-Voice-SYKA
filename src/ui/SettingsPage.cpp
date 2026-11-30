@@ -1,7 +1,10 @@
 #include "ui/SettingsPage.h"
 
 #include "app/AppController.h"
+#include "i18n/Translator.h"
+#include "ui/UiLanguage.h"
 
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QCoreApplication>
@@ -10,6 +13,8 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSettings>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -75,6 +80,15 @@ SettingsPage::SettingsPage(AppController* controller, QWidget* parent)
     volumeSlider_->setValue(static_cast<int>(controller_->soundboard()->volume() * 100));
     volumeRow->addWidget(volumeSlider_, 1);
     playbackBody->addLayout(volumeRow);
+
+    auto* languageRow = new QHBoxLayout;
+    languageRow->addWidget(new QLabel(QStringLiteral("Language"), playbackCard));
+    languageCombo_ = new QComboBox(playbackCard);
+    languageCombo_->addItem(QStringLiteral("Русский"), QStringLiteral("ru"));
+    languageCombo_->addItem(QStringLiteral("English"), QStringLiteral("en"));
+    languageRow->addWidget(languageCombo_);
+    languageRow->addStretch();
+    playbackBody->addLayout(languageRow);
     root->addWidget(playbackCard);
 
     QVBoxLayout* hotkeyBody = nullptr;
@@ -87,21 +101,24 @@ SettingsPage::SettingsPage(AppController* controller, QWidget* parent)
 
     QVBoxLayout* aboutBody = nullptr;
     QFrame* aboutCard = makeCard(QStringLiteral("ABOUT"), &aboutBody, this);
-    auto* about = new QLabel(
-        QStringLiteral("DJ Voice %1 — always-on sample capture for streamers and DJs.\n"
-                       "Built with C++20 and Qt 6. The MVP covers capture, library, editor, "
-                       "soundboard and settings; effect racks and virtual microphone routing "
-                       "come next.")
-            .arg(QCoreApplication::applicationVersion()),
-        aboutCard);
-    about->setObjectName(QStringLiteral("Muted"));
-    about->setWordWrap(true);
-    aboutBody->addWidget(about);
+    aboutLabel_ = new QLabel(aboutCard);
+    aboutLabel_->setObjectName(QStringLiteral("Muted"));
+    aboutLabel_->setWordWrap(true);
+    aboutBody->addWidget(aboutLabel_);
     root->addWidget(aboutCard);
     root->addStretch();
 
     connect(volumeSlider_, &QSlider::valueChanged, this, [this](int value) {
         controller_->soundboard()->setVolume(value / 100.0f);
+    });
+    connect(languageCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0)
+            return;
+        const QString code = languageCombo_->itemData(index).toString();
+        QSettings settings;
+        settings.setValue(QStringLiteral("ui/language"), code);
+        setLanguage(languageFromCode(code));
+        emit languageChanged();
     });
     connect(openSamples, &QPushButton::clicked, this, [this] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(controller_->library()->samplesDirectory()));
@@ -112,21 +129,37 @@ SettingsPage::SettingsPage(AppController* controller, QWidget* parent)
     connect(controller_, &AppController::hotkeyStateChanged, this, &SettingsPage::refresh);
 
     refresh();
+    translateWidgets(this);
 }
 
 void SettingsPage::refresh()
 {
-    storageLabel_->setText(QStringLiteral("Samples: %1\nLibrary database: %2\nBuffered audio stays in "
-                                          "memory only until you save it.")
-                               .arg(QDir::toNativeSeparators(controller_->library()->samplesDirectory()),
-                                    QDir::toNativeSeparators(controller_->library()->databasePath())));
+    {
+        QSignalBlocker languageBlocker(languageCombo_);
+        const int index = languageCombo_->findData(languageCode(language()));
+        if (index >= 0)
+            languageCombo_->setCurrentIndex(index);
+    }
+
+    storageLabel_->setText(
+        T(QStringLiteral("Samples: %1\nLibrary database: %2\nBuffered audio stays in memory only "
+                         "until you save it."))
+            .arg(QDir::toNativeSeparators(controller_->library()->samplesDirectory()),
+                 QDir::toNativeSeparators(controller_->library()->databasePath())));
 
     const bool supported = controller_->hotkeys()->isSupported();
-    hotkeyStatus_->setText(QStringLiteral("Audio backend: %1\nHotkeys: %2\nCapture hotkey: %3")
+    hotkeyStatus_->setText(T(QStringLiteral("Audio backend: %1\nHotkeys: %2\nCapture hotkey: %3"))
                                .arg(controller_->backendName(),
-                                    supported ? QStringLiteral("global, active in other apps")
+                                    supported ? T(QStringLiteral("global, active in other apps"))
                                               : controller_->hotkeys()->backendName(),
                                     controller_->captureHotkey()));
+    aboutLabel_->setText(
+        T(QStringLiteral("DJ Voice %1 — always-on sample capture for streamers and DJs.\n"
+                         "Built with C++20 and Qt 6. The MVP covers capture, library, editor, "
+                         "soundboard and settings; effect racks and virtual microphone routing "
+                         "come next."))
+            .arg(QCoreApplication::applicationVersion()));
+    translateWidgets(this);
 }
 
 } // namespace djv

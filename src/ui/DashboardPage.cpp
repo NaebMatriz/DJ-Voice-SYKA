@@ -1,6 +1,8 @@
 #include "ui/DashboardPage.h"
 
 #include "app/AppController.h"
+#include "i18n/Translator.h"
+#include "ui/UiLanguage.h"
 #include "ui/LevelMeter.h"
 
 #include <QDateTime>
@@ -148,22 +150,23 @@ DashboardPage::DashboardPage(AppController* controller, QWidget* parent)
 void DashboardPage::updateBufferLabel()
 {
     const double seconds = controller_->bufferSeconds();
-    bufferValue_->setText(QStringLiteral("%1 s  •  %2 MB")
-                              .arg(seconds, 0, 'f', 0)
-                              .arg(seconds * 48000 * 2 * 2 / (1024.0 * 1024.0), 0, 'f', 1));
-    captureButton_->setText(QStringLiteral("Save the last %1 s").arg(seconds, 0, 'f', 0));
-    hotkeyLabel_->setText(QStringLiteral("Hotkey: %1").arg(controller_->captureHotkey()));
+    bufferValue_->setText(T(QStringLiteral("%1 s  •  %2 MB"))
+                              .arg(QString::number(seconds, 'f', 0),
+                                   QString::number(seconds * 48000 * 2 * 2 / (1024.0 * 1024.0), 'f', 1)));
+    captureButton_->setText(T(QStringLiteral("Save the last %1 s")).arg(seconds, 0, 'f', 0));
+    hotkeyLabel_->setText(T(QStringLiteral("Hotkey: %1")).arg(controller_->captureHotkey()));
 }
 
 void DashboardPage::updateCaptureState(bool capturing)
 {
-    stateChip_->setText(capturing ? QStringLiteral("●  CAPTURING") : QStringLiteral("●  CAPTURE OFF"));
+    stateChip_->setText(capturing ? T(QStringLiteral("●  CAPTURING"))
+                                  : T(QStringLiteral("●  CAPTURE OFF")));
     stateChip_->setStyleSheet(
         capturing ? QStringLiteral("color: #3ED598; border-color: #1F4A3A;")
                   : QStringLiteral("color: #FF5C7A; border-color: #4A2630;"));
     captureButton_->setEnabled(capturing);
     meter_->setActive(capturing);
-    hotkeyLabel_->setText(QStringLiteral("Hotkey: %1").arg(controller_->captureHotkey()));
+    hotkeyLabel_->setText(T(QStringLiteral("Hotkey: %1")).arg(controller_->captureHotkey()));
     updateBufferLabel();
 }
 
@@ -190,6 +193,7 @@ void DashboardPage::refresh()
         bufferSlider_->setValue(static_cast<int>(controller_->bufferSeconds()));
     }
     updateBufferLabel();
+    translateWidgets(this);
 }
 
 } // namespace djv

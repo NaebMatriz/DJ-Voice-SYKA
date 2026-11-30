@@ -33,6 +33,7 @@ private:
     void openEditor(qint64 sampleId);
     void updateCaptureShortcut();
     void reportStatus(const QString& message);
+    void applyLanguage();
 
     AppController* controller_;
     QStackedWidget* stack_ = nullptr;

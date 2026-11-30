@@ -1,6 +1,8 @@
 #include "ui/EditorPage.h"
 
 #include "app/AppController.h"
+#include "i18n/Translator.h"
+#include "ui/UiLanguage.h"
 #include "core/AudioProcessing.h"
 #include "core/SampleNaming.h"
 #include "ui/WaveformWidget.h"
@@ -198,7 +200,7 @@ void EditorPage::saveCopy()
 void EditorPage::updateInfo()
 {
     if (buffer_.empty()) {
-        infoLabel_->setText(QStringLiteral("No sample open."));
+        infoLabel_->setText(T(QStringLiteral("No sample open.")));
         selectionLabel_->setText(QString());
         trimButton_->setEnabled(false);
         normalizeButton_->setEnabled(false);
@@ -234,6 +236,7 @@ void EditorPage::updateInfo()
     fadeInButton_->setEnabled(true);
     fadeOutButton_->setEnabled(true);
     saveButton_->setEnabled(true);
+    translateWidgets(this);
 }
 
 void EditorPage::cleanupPreview()

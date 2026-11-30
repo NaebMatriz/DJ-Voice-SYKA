@@ -1,6 +1,9 @@
 #include "capture/WasapiCapture.h"
 
 #include "capture/CaptureFactory.h"
+#include "i18n/Translator.h"
+
+#include <QSet>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -11,14 +14,17 @@
 #include <windows.h>
 
 #include <audioclient.h>
+#include <audioclientactivationparams.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
 #include <propvarutil.h>
+#include <wrl.h>
 #include <wrl/client.h>
 
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstring>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -88,32 +94,45 @@ HRESULT openDevice(IMMDeviceEnumerator* enumerator, const QString& deviceId, IMM
     return enumerator->GetDevice(id.c_str(), device);
 }
 
-void convertPacket(const BYTE* data, UINT32 frames, int channels, bool isFloat, int bits,
-                   std::vector<float>& out)
+/// Converts an interleaved packet into float32.
+///
+/// `containerBits` is the size of one stored sample (wBitsPerSample), while
+/// `validBits` is how many of those bits carry audio. A 24-bit stream packed
+/// into 32-bit containers is common on Windows; reading it as three bytes per
+/// sample produced noise instead of audio.
+void convertPacket(const BYTE* data, UINT32 frames, int channels, bool isFloat, int validBits,
+                   int containerBits, std::vector<float>& out)
 {
     const size_t count = static_cast<size_t>(frames) * static_cast<size_t>(channels);
+    const size_t bytesPerSample = static_cast<size_t>(containerBits) / 8;
     out.resize(count);
 
-    if (isFloat && bits == 32) {
+    if (isFloat && containerBits == 32) {
         std::memcpy(out.data(), data, count * sizeof(float));
         return;
     }
     for (size_t i = 0; i < count; ++i) {
         float value = 0.0f;
-        if (bits == 16) {
+        const BYTE* sample = data + i * bytesPerSample;
+        if (containerBits == 16) {
             qint16 raw = 0;
-            std::memcpy(&raw, data + i * 2, 2);
+            std::memcpy(&raw, sample, 2);
             value = static_cast<float>(raw) / 32768.0f;
-        } else if (bits == 24) {
-            const BYTE* p = data + i * 3;
-            qint32 raw = static_cast<qint32>(p[0] | (p[1] << 8) | (p[2] << 16));
+        } else if (containerBits == 24) {
+            qint32 raw = static_cast<qint32>(sample[0] | (sample[1] << 8) | (sample[2] << 16));
             if (raw & 0x800000)
                 raw |= ~0xFFFFFF;
             value = static_cast<float>(raw) / 8388608.0f;
-        } else if (bits == 32) {
+        } else if (containerBits == 32) {
             qint32 raw = 0;
-            std::memcpy(&raw, data + i * 4, 4);
-            value = static_cast<float>(raw) / 2147483648.0f;
+            std::memcpy(&raw, sample, 4);
+            if (validBits > 0 && validBits < 32) {
+                const int shift = 32 - validBits;
+                raw >>= shift;
+                value = static_cast<float>(raw) / static_cast<float>(1u << (validBits - 1));
+            } else {
+                value = static_cast<float>(raw) / 2147483648.0f;
+            }
         }
         out[i] = value;
     }
@@ -255,13 +274,14 @@ void WasapiLoopback::threadMain()
 
     const int channels = static_cast<int>(mixFormat->nChannels);
     const int sampleRate = static_cast<int>(mixFormat->nSamplesPerSec);
-    int bits = static_cast<int>(mixFormat->wBitsPerSample);
+    const int containerBits = static_cast<int>(mixFormat->wBitsPerSample);
+    int validBits = containerBits;
     bool isFloat = mixFormat->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
     if (mixFormat->wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
         const auto* ext = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(mixFormat);
         isFloat = IsEqualGUID(ext->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
         if (ext->Samples.wValidBitsPerSample > 0)
-            bits = ext->Samples.wValidBitsPerSample;
+            validBits = ext->Samples.wValidBitsPerSample;
     }
 
     const REFERENCE_TIME bufferDuration = 10'000'000; // 1 s shared-mode buffer
@@ -333,7 +353,8 @@ void WasapiLoopback::threadMain()
                 if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr) {
                     deliverSilence(static_cast<int64_t>(frames));
                 } else {
-                    convertPacket(data, frames, channels, isFloat, bits, scratch);
+                    convertPacket(data, frames, channels, isFloat, validBits, containerBits,
+                                  scratch);
                     deliver(scratch.data(), static_cast<int64_t>(frames));
                 }
             }
@@ -345,6 +366,359 @@ void WasapiLoopback::threadMain()
     if (event != nullptr)
         CloseHandle(event);
     running_.store(false);
+}
+
+struct WasapiProcessLoopback::Shared {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool started = false;
+    QString error;
+    AudioFormat format;
+    std::vector<float> scratch;
+};
+
+namespace {
+
+/// Receives the result of ActivateAudioInterfaceAsync on the capture thread.
+class ActivationHandler final
+    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+                                          IActivateAudioInterfaceCompletionHandler>
+{
+public:
+    explicit ActivationHandler(HANDLE ready)
+        : ready_(ready)
+    {
+    }
+
+    STDMETHOD(ActivateCompleted)(IActivateAudioInterfaceAsyncOperation* operation) override
+    {
+        operation_ = operation;
+        SetEvent(ready_);
+        return S_OK;
+    }
+
+    ComPtr<IActivateAudioInterfaceAsyncOperation> operation_;
+
+private:
+    HANDLE ready_ = nullptr;
+};
+
+} // namespace
+
+WasapiProcessLoopback::WasapiProcessLoopback(qint64 processId, QString displayName)
+    : processId_(processId)
+    , displayName_(std::move(displayName))
+    , sourceId_(windowSourceId(processId))
+    , shared_(std::make_shared<Shared>())
+{
+}
+
+WasapiProcessLoopback::~WasapiProcessLoopback()
+{
+    stop();
+}
+
+QString WasapiProcessLoopback::id() const
+{
+    return sourceId_;
+}
+
+QString WasapiProcessLoopback::displayName() const
+{
+    std::lock_guard lock(shared_->mutex);
+    return displayName_;
+}
+
+AudioFormat WasapiProcessLoopback::format() const
+{
+    std::lock_guard lock(shared_->mutex);
+    return shared_->format;
+}
+
+bool WasapiProcessLoopback::isRunning() const
+{
+    return running_.load();
+}
+
+void WasapiProcessLoopback::publishError(const QString& message)
+{
+    {
+        std::lock_guard lock(shared_->mutex);
+        shared_->error = message;
+    }
+    shared_->cv.notify_all();
+}
+
+bool WasapiProcessLoopback::start(QString* error)
+{
+    if (running_.load())
+        return true;
+    if (thread_.joinable())
+        stop();
+
+    {
+        std::lock_guard lock(shared_->mutex);
+        shared_->started = false;
+        shared_->error.clear();
+        shared_->format = AudioFormat{};
+    }
+
+    running_.store(true);
+    stopRequested_.store(false);
+    thread_ = std::thread(&WasapiProcessLoopback::threadMain, this);
+
+    std::unique_lock lock(shared_->mutex);
+    const bool completed = shared_->cv.wait_for(lock, std::chrono::seconds(5),
+                                                [this] { return shared_->started; });
+    if (!completed || !shared_->error.isEmpty()) {
+        const QString message =
+            completed ? shared_->error
+                      : QStringLiteral("Timed out while opening the window audio stream.");
+        lock.unlock();
+        stopRequested_.store(true);
+        if (thread_.joinable())
+            thread_.join();
+        if (error)
+            *error = message;
+        return false;
+    }
+    return true;
+}
+
+void WasapiProcessLoopback::stop()
+{
+    stopRequested_.store(true);
+    if (thread_.joinable())
+        thread_.join();
+    running_.store(false);
+}
+
+void WasapiProcessLoopback::threadMain()
+{
+    ComScope com;
+    if (FAILED(com.result) && com.result != RPC_E_CHANGED_MODE) {
+        publishError(QStringLiteral("COM could not start: %1").arg(hresultText(com.result)));
+        return;
+    }
+
+    auto fail = [this](const QString& stage, HRESULT hr) {
+        publishError(QStringLiteral("%1: %2").arg(stage, hresultText(hr)));
+    };
+
+    HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (ready == nullptr) {
+        publishError(QStringLiteral("Cannot prepare window audio capture"));
+        return;
+    }
+
+    AUDIOCLIENT_ACTIVATION_PARAMS activation = {};
+    activation.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    activation.ProcessLoopbackParams.TargetProcessId = static_cast<DWORD>(processId_);
+    activation.ProcessLoopbackParams.ProcessLoopbackMode =
+        PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+
+    PROPVARIANT parameters;
+    PropVariantInit(&parameters);
+    parameters.vt = VT_BLOB;
+    parameters.blob.cbSize = sizeof(activation);
+    parameters.blob.pBlobData = reinterpret_cast<BYTE*>(&activation);
+
+    ComPtr<ActivationHandler> handler = Microsoft::WRL::Make<ActivationHandler>(ready);
+    ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+                                             __uuidof(IAudioClient), &parameters, handler.Get(),
+                                             operation.GetAddressOf());
+    if (FAILED(hr)) {
+        CloseHandle(ready);
+        publishError(QStringLiteral("Window audio capture needs Windows 10 2004 or newer: %1")
+                         .arg(hresultText(hr)));
+        return;
+    }
+
+    if (WaitForSingleObject(ready, 5000) != WAIT_OBJECT_0) {
+        CloseHandle(ready);
+        publishError(QStringLiteral("Timed out while opening the window audio stream."));
+        return;
+    }
+
+    HRESULT activateResult = E_FAIL;
+    ComPtr<IUnknown> unknown;
+    hr = operation->GetActivateResult(&activateResult, unknown.GetAddressOf());
+    CloseHandle(ready);
+    if (FAILED(hr)) {
+        fail(QStringLiteral("Cannot open window audio capture"), hr);
+        return;
+    }
+    if (FAILED(activateResult)) {
+        publishError(QStringLiteral("The selected window cannot be captured, it may have closed: %1")
+                         .arg(hresultText(activateResult)));
+        return;
+    }
+
+    ComPtr<IAudioClient> client;
+    hr = unknown.As(&client);
+    if (FAILED(hr)) {
+        fail(QStringLiteral("Cannot open the audio client"), hr);
+        return;
+    }
+
+    WAVEFORMATEX waveFormat = {};
+    waveFormat.nChannels = 2;
+    waveFormat.nSamplesPerSec = 48000;
+    waveFormat.wBitsPerSample = 32;
+    waveFormat.nBlockAlign = static_cast<WORD>(waveFormat.nChannels * waveFormat.wBitsPerSample / 8);
+    waveFormat.nAvgBytesPerSec = waveFormat.nSamplesPerSec * waveFormat.nBlockAlign;
+
+    const REFERENCE_TIME bufferDuration = 2'000'000; // 200 ms
+    const DWORD baseFlags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+
+    waveFormat.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+    hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                            baseFlags | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                                AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                            bufferDuration, 0, &waveFormat, nullptr);
+    if (FAILED(hr)) {
+        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, baseFlags, bufferDuration, 0, &waveFormat,
+                                nullptr);
+    }
+    bool useEvent = true;
+    if (FAILED(hr)) {
+        useEvent = false;
+        waveFormat.wFormatTag = WAVE_FORMAT_PCM;
+        waveFormat.nSamplesPerSec = 44100;
+        waveFormat.wBitsPerSample = 16;
+        waveFormat.nBlockAlign = static_cast<WORD>(waveFormat.nChannels * waveFormat.wBitsPerSample / 8);
+        waveFormat.nAvgBytesPerSec = waveFormat.nSamplesPerSec * waveFormat.nBlockAlign;
+        hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, baseFlags, bufferDuration, 0, &waveFormat,
+                                nullptr);
+    }
+    if (FAILED(hr)) {
+        fail(QStringLiteral("Cannot initialise window audio capture"), hr);
+        return;
+    }
+
+    HANDLE event = nullptr;
+    if (useEvent) {
+        event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (event == nullptr || FAILED(client->SetEventHandle(event))) {
+            if (event != nullptr)
+                CloseHandle(event);
+            event = nullptr;
+            useEvent = false;
+        }
+    }
+
+    ComPtr<IAudioCaptureClient> capture;
+    hr = client->GetService(IID_PPV_ARGS(capture.GetAddressOf()));
+    if (FAILED(hr)) {
+        if (event != nullptr)
+            CloseHandle(event);
+        fail(QStringLiteral("Cannot attach the capture client"), hr);
+        return;
+    }
+
+    const bool isFloat = waveFormat.wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+    const int validBits = static_cast<int>(waveFormat.wBitsPerSample);
+    const int containerBits = static_cast<int>(waveFormat.wBitsPerSample);
+
+    {
+        std::lock_guard lock(shared_->mutex);
+        shared_->format = AudioFormat{static_cast<int>(waveFormat.nSamplesPerSec),
+                                      static_cast<int>(waveFormat.nChannels)};
+        shared_->started = true;
+    }
+    shared_->cv.notify_all();
+
+    hr = client->Start();
+    if (FAILED(hr)) {
+        if (event != nullptr)
+            CloseHandle(event);
+        publishError(QStringLiteral("Cannot start window audio capture: %1").arg(hresultText(hr)));
+        return;
+    }
+
+    std::vector<float>& scratch = shared_->scratch;
+    while (!stopRequested_.load()) {
+        if (useEvent) {
+            if (WaitForSingleObject(event, 200) != WAIT_OBJECT_0)
+                continue;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        UINT32 pending = 0;
+        while (SUCCEEDED(capture->GetNextPacketSize(&pending)) && pending > 0) {
+            BYTE* data = nullptr;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr)))
+                break;
+            if (frames > 0) {
+                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == nullptr) {
+                    deliverSilence(static_cast<int64_t>(frames));
+                } else {
+                    convertPacket(data, frames, static_cast<int>(waveFormat.nChannels), isFloat,
+                                  validBits, containerBits, scratch);
+                    deliver(scratch.data(), static_cast<int64_t>(frames));
+                }
+            }
+            capture->ReleaseBuffer(frames);
+        }
+    }
+
+    client->Stop();
+    if (event != nullptr)
+        CloseHandle(event);
+    running_.store(false);
+}
+
+QVector<CaptureDeviceInfo> listCaptureWindows(QString* error)
+{
+    Q_UNUSED(error);
+    struct Scan {
+        QVector<CaptureDeviceInfo> windows;
+        QSet<DWORD> seen;
+        DWORD self = 0;
+    } scan;
+    scan.self = GetCurrentProcessId();
+
+    EnumWindows(
+        [](HWND window, LPARAM parameter) -> BOOL {
+            auto* state = reinterpret_cast<Scan*>(parameter);
+            if (IsWindowVisible(window) == FALSE)
+                return TRUE;
+            if (GetAncestor(window, GA_ROOT) != window)
+                return TRUE;
+            if ((GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0)
+                return TRUE;
+
+            const int length = GetWindowTextLengthW(window);
+            if (length <= 0)
+                return TRUE;
+
+            DWORD processId = 0;
+            GetWindowThreadProcessId(window, &processId);
+            if (processId == 0 || processId == state->self || state->seen.contains(processId))
+                return TRUE;
+
+            QString title(length + 1, QChar());
+            const int copied = GetWindowTextW(window, reinterpret_cast<wchar_t*>(title.data()),
+                                              length + 1);
+            if (copied <= 0)
+                return TRUE;
+            title.truncate(copied);
+
+            CaptureDeviceInfo info;
+            info.id = windowSourceId(processId);
+            info.name = title;
+            info.description = QStringLiteral("Only the sound of this window");
+            state->windows.append(info);
+            state->seen.insert(processId);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&scan));
+
+    return scan.windows;
 }
 
 QVector<CaptureDeviceInfo> listCaptureDevices(QString* error)
@@ -396,6 +770,23 @@ QVector<CaptureDeviceInfo> listCaptureDevices(QString* error)
 
 std::unique_ptr<CaptureSource> createCaptureSource(const QString& deviceId, QString* error)
 {
+    if (isWindowSourceId(deviceId)) {
+        const qint64 processId = processIdFromSourceId(deviceId);
+        if (processId <= 0) {
+            if (error)
+                *error = QStringLiteral("The selected window is no longer available.");
+            return nullptr;
+        }
+        QString title;
+        for (const CaptureDeviceInfo& window : listCaptureWindows())
+            if (window.id == deviceId) {
+                title = window.name;
+                break;
+            }
+        if (title.isEmpty())
+            title = QStringLiteral("Application audio");
+        return std::make_unique<WasapiProcessLoopback>(processId, title);
+    }
     Q_UNUSED(error);
     return std::make_unique<WasapiLoopback>(deviceId);
 }
@@ -407,7 +798,7 @@ bool captureBackendIsNative()
 
 QString captureBackendName()
 {
-    return QStringLiteral("Windows WASAPI loopback");
+    return T(QStringLiteral("Windows WASAPI loopback"));
 }
 
 } // namespace djv

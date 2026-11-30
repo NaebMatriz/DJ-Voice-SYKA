@@ -1,6 +1,8 @@
 #include "ui/CapturePage.h"
 
 #include "app/AppController.h"
+#include "i18n/Translator.h"
+#include "ui/UiLanguage.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -59,6 +61,14 @@ CapturePage::CapturePage(AppController* controller, QWidget* parent)
     deviceRow->addWidget(refreshButton);
     form->addRow(QStringLiteral("Audio source"), deviceRow);
 
+    auto* windowRow = new QHBoxLayout;
+    windowCombo_ = new QComboBox(card);
+    windowCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    auto* refreshWindowsButton = new QPushButton(QStringLiteral("Refresh"), card);
+    windowRow->addWidget(windowCombo_, 1);
+    windowRow->addWidget(refreshWindowsButton);
+    form->addRow(QStringLiteral("Application window"), windowRow);
+
     bufferSpin_ = new QDoubleSpinBox(card);
     bufferSpin_->setRange(3.0, 60.0);
     bufferSpin_->setSingleStep(1.0);
@@ -109,13 +119,23 @@ CapturePage::CapturePage(AppController* controller, QWidget* parent)
     root->addStretch();
 
     connect(refreshButton, &QPushButton::clicked, this, &CapturePage::refreshDevices);
+    connect(refreshWindowsButton, &QPushButton::clicked, this, &CapturePage::refreshDevices);
     connect(deviceCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (index < 0)
             return;
-        const QString id = deviceCombo_->itemData(index).toString();
-        QString error;
-        if (!controller_->setDevice(id, &error))
-            stateLabel_->setText(error);
+        QSignalBlocker windowBlocker(windowCombo_);
+        windowCombo_->setCurrentIndex(0);
+        applySource(deviceCombo_->itemData(index).toString());
+    });
+    connect(windowCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0)
+            return;
+        const QString windowId = windowCombo_->itemData(index).toString();
+        if (windowId.isEmpty()) {
+            applySource(deviceCombo_->currentData().toString());
+            return;
+        }
+        applySource(windowId);
     });
     connect(bufferSpin_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
         controller_->setBufferSeconds(value);
@@ -129,59 +149,90 @@ CapturePage::CapturePage(AppController* controller, QWidget* parent)
             return;
         QString error;
         if (!controller_->setCaptureHotkey(text, &error)) {
-            stateLabel_->setText(error);
+            stateLabel_->setText(T(error));
             return;
         }
         emit hotkeyChanged(controller_->captureHotkey());
-        stateLabel_->setText(QStringLiteral("Hotkey set to %1").arg(controller_->captureHotkey()));
+        stateLabel_->setText(
+            T(QStringLiteral("Hotkey set to %1")).arg(controller_->captureHotkey()));
     });
     connect(startOnLaunch_, &QCheckBox::toggled, this,
             [this](bool checked) { controller_->setCaptureStartsOnLaunch(checked); });
     connect(toggleButton_, &QPushButton::clicked, this, [this] {
         if (controller_->isCapturing()) {
             controller_->stopCapture();
-            stateLabel_->setText(QStringLiteral("Capture stopped."));
+            stateLabel_->setText(T(QStringLiteral("Capture stopped.")));
             return;
         }
         QString error;
         if (!controller_->startCapture(&error))
-            stateLabel_->setText(QStringLiteral("Could not start capture: %1").arg(error));
+            stateLabel_->setText(T(QStringLiteral("Could not start capture: %1")).arg(T(error)));
     });
     connect(controller_, &AppController::captureStateChanged, this, &CapturePage::updateState);
     connect(controller_, &AppController::errorOccurred, this, [this](const QString& message) {
-        stateLabel_->setText(message);
+        stateLabel_->setText(T(message));
     });
 
     refreshDevices();
     refresh();
     updateState(controller_->isCapturing());
+    translateWidgets(this);
+}
+
+void CapturePage::applySource(const QString& id)
+{
+    QString error;
+    if (!controller_->setDevice(id, &error))
+        stateLabel_->setText(T(error));
+    updateState(controller_->isCapturing());
 }
 
 void CapturePage::refreshDevices()
 {
-    QSignalBlocker blocker(deviceCombo_);
-    deviceCombo_->clear();
+    {
+        QSignalBlocker deviceBlocker(deviceCombo_);
+        QSignalBlocker windowBlocker(windowCombo_);
+        deviceCombo_->clear();
+        windowCombo_->clear();
 
-    QString error;
-    const auto devices = controller_->devices(&error);
-    if (devices.isEmpty()) {
-        deviceCombo_->addItem(QStringLiteral("No capture device found"), QString());
-        hintLabel_->setText(error.isEmpty() ? QStringLiteral("No audio outputs are available.")
-                                            : error);
-        return;
+        QString error;
+        const auto devices = controller_->devices(&error);
+        if (devices.isEmpty()) {
+            deviceCombo_->addItem(QStringLiteral("No capture device found"), QString());
+            hintLabel_->setText(error.isEmpty() ? QStringLiteral("No audio outputs are available.")
+                                                : error);
+        } else {
+            deviceCombo_->addItem(QStringLiteral("System default output"), QString());
+            for (const CaptureDeviceInfo& device : devices)
+                deviceCombo_->addItem(describeDevice(device), device.id);
+            hintLabel_->setText(
+                QStringLiteral("Loopback capture records what plays on the chosen output, not your "
+                               "microphone. Pick a window below to record only that application."));
+        }
+
+        windowCombo_->addItem(QStringLiteral("No window captured"), QString());
+        QString windowError;
+        for (const CaptureDeviceInfo& window : controller_->windows(&windowError))
+            windowCombo_->addItem(window.name, window.id);
+
+        const QString current = controller_->deviceId();
+        if (isWindowSourceId(current)) {
+            const int index = windowCombo_->findData(current);
+            if (index >= 0) {
+                windowCombo_->setCurrentIndex(index);
+                const int deviceIndex = deviceCombo_->findData(QString());
+                if (deviceIndex >= 0)
+                    deviceCombo_->setCurrentIndex(deviceIndex);
+                return;
+            }
+        }
+        if (!current.isEmpty()) {
+            const int index = deviceCombo_->findData(current);
+            if (index >= 0)
+                deviceCombo_->setCurrentIndex(index);
+        }
     }
-
-    deviceCombo_->addItem(QStringLiteral("System default output"), QString());
-    for (const CaptureDeviceInfo& device : devices)
-        deviceCombo_->addItem(describeDevice(device), device.id);
-
-    if (!controller_->deviceId().isEmpty()) {
-        const int index = deviceCombo_->findData(controller_->deviceId());
-        if (index >= 0)
-            deviceCombo_->setCurrentIndex(index);
-    }
-    hintLabel_->setText(QStringLiteral("Loopback capture records what plays on the chosen output, "
-                                       "not your microphone."));
+    translateWidgets(this);
 }
 
 void CapturePage::refresh()
@@ -201,18 +252,19 @@ void CapturePage::refresh()
     QSignalBlocker launchBlocker(startOnLaunch_);
     startOnLaunch_->setChecked(controller_->captureStartsOnLaunch());
 
-    backendLabel_->setText(QStringLiteral("Audio backend: %1. %2")
+    backendLabel_->setText(T(QStringLiteral("Audio backend: %1. %2"))
                                .arg(controller_->backendName(),
                                     controller_->hotkeys()->backendName()));
     updateState(controller_->isCapturing());
+    translateWidgets(this);
 }
 
 void CapturePage::updateState(bool capturing)
 {
-    toggleButton_->setText(capturing ? QStringLiteral("Stop capture")
-                                     : QStringLiteral("Start capture"));
-    stateLabel_->setText(capturing ? QStringLiteral("Live — the rolling buffer is filling.")
-                                   : QStringLiteral("Capture is stopped."));
+    toggleButton_->setText(capturing ? T(QStringLiteral("Stop capture"))
+                                     : T(QStringLiteral("Start capture")));
+    stateLabel_->setText(capturing ? T(QStringLiteral("Live — the rolling buffer is filling."))
+                                   : T(QStringLiteral("Capture is stopped.")));
 }
 
 } // namespace djv

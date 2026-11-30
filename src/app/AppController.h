@@ -41,6 +41,7 @@ public:
     HotkeyManager* hotkeys() const;
 
     QVector<CaptureDeviceInfo> devices(QString* error = nullptr) const;
+    QVector<CaptureDeviceInfo> windows(QString* error = nullptr) const;
     QString deviceId() const;
     bool setDevice(const QString& id, QString* error = nullptr);
 
