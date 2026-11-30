@@ -4,6 +4,7 @@
 #include "core/RingBuffer.h"
 #include "core/SampleNaming.h"
 #include "core/WavFile.h"
+#include "i18n/Translator.h"
 #include "library/Database.h"
 #include "library/SampleLibrary.h"
 #include "soundboard/HotkeyManager.h"
@@ -44,6 +45,23 @@ private slots:
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
+    }
+
+    // --- translations ------------------------------------------------------
+    void translationSwitchesBothWays()
+    {
+        const Language previous = language();
+        setLanguage(Language::Russian);
+        QCOMPARE(T(QStringLiteral("Capture")), QStringLiteral("Запись"));
+        QCOMPARE(T(QStringLiteral("Settings")), QStringLiteral("Настройки"));
+        QCOMPARE(T(QStringLiteral("Device without a translation")),
+                 QStringLiteral("Device without a translation"));
+
+        setLanguage(Language::English);
+        QCOMPARE(T(QStringLiteral("Запись")), QStringLiteral("Capture"));
+        QCOMPARE(T(QStringLiteral("Настройки")), QStringLiteral("Settings"));
+        QCOMPARE(T(QStringLiteral("Settings")), QStringLiteral("Settings"));
+        setLanguage(previous);
     }
 
     // --- ring buffer -------------------------------------------------------
